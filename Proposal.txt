@@ -1,0 +1,4 @@
+Deliverable 1: Data
+1. Titanic Dataset is the title, and the purpose of this data is to show the data of the passengers on the titanic. 
+2. Titanic Dataset this is the link to the data set. These are our data tables. 
+3. There are 12 variables and around 900 observations. The questions that can be asked are; Did women have a higher survival rate than men, did first-class passengers survive more often the third-class passengers, did younger passengers survive more often than older passengers, and what can be shown from these results? I think the data set is interesting because the Titanic event itself is fascinating to me, so this would be a good data set to go over. 

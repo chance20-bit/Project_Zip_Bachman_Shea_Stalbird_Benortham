@@ -1,0 +1,248 @@
+---
+title: "Titanic Passenger Survival Analysis"
+author: "Student Project"
+output:
+  html_document:
+    toc: true
+    toc_depth: 2
+    code_folding: show
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
+library(tidyverse)
+library(caret)
+library(pROC)
+set.seed(42)
+```
+
+## Libraries
+
+This report uses **tidyverse** to read, clean, and organize the data and create graphs. **ggplot2**, which is part of tidyverse, is used to create visualizations. **caret** is used to split the data and evaluate the classification model. **pROC** is used to examine the model's ROC curve.
+
+## Summary
+
+This project explores the Titanic passenger dataset to look for patterns connected to survival. The data includes information about passengers such as age, sex, ticket class, fare, and family members aboard. The training file includes the survival outcome, while the test file does not.
+
+The analysis compares survival rates between groups, explores missing data, and builds a logistic regression model to predict survival. The model is evaluated using a holdout portion of the training data. The results describe patterns in this dataset and should not be treated as proof that any one factor caused survival.
+
+## Purpose
+
+The purpose of this project is to explore passenger information and see which characteristics were associated with survival.
+
+The project asks:
+- Did survival rates differ by sex?
+- Did passenger class relate to survival?
+- How did age relate to survival?
+- How well can a logistic regression model predict survival using passenger information?
+
+## Data
+
+The project uses two CSV files: `train.csv` and `test.csv`. The training dataset contains 891 rows and 12 columns. It includes the outcome variable `Survived` (0 = did not survive and 1 = survived). The test dataset contains 418 rows and 11 columns and does not include survival labels.
+
+```{r load-data}
+train <- read_csv("train.csv")
+test <- read_csv("test.csv")
+
+dim(train)
+dim(test)
+glimpse(train)
+```
+
+The variables used in the report include:
+
+| Variable | Description |
+|---|---|
+| Survived | 0 = did not survive; 1 = survived (training data only) |
+| Pclass | Ticket class: 1, 2, or 3 |
+| Sex | Passenger sex recorded in the dataset |
+| Age | Age in years |
+| SibSp | Number of siblings/spouses aboard |
+| Parch | Number of parents/children aboard |
+| Fare | Ticket fare |
+| Embarked | Port of embarkation code |
+
+Passenger ID is an identifier rather than a meaningful predictor. Name, Ticket, and Cabin are not used in this model. The selected variables include numeric and categorical data.
+
+## Missing Data and Cleaning
+
+The training data has missing values, particularly in Age, Cabin, and Embarked. Cabin has many missing values, so it is not used in this model. Age is filled with its median value, and Embarked is filled with its most common value. These choices allow the model to use the available rows without dropping many passengers.
+
+```{r missing-data}
+missing_counts <- train %>%
+  summarise(across(everything(), ~ sum(is.na(.)))) %>%
+  pivot_longer(everything(), names_to = "variable", values_to = "missing")
+
+missing_counts
+```
+
+The model uses Age, Sex, Pclass, SibSp, Parch, Fare, and Embarked. PassengerId, Name, Ticket, and Cabin are excluded from the model. The test file is kept separate from model training and evaluation.
+
+## Exploratory Data Analysis
+
+First, the number and percentage of passengers who survived or did not survive are summarized.
+
+```{r survival-summary}
+survival_summary <- train %>%
+  count(Survived) %>%
+  mutate(percent = 100 * n / sum(n),
+         outcome = if_else(Survived == 1, "Survived", "Did not survive"))
+survival_summary
+```
+
+In the training data, 342 of the 891 passengers survived, which is about 38.4%. The remaining 549 passengers, or about 61.6%, did not survive.
+
+```{r survival-bar}
+ggplot(survival_summary, aes(x = outcome, y = n)) +
+  geom_col() +
+  labs(title = "Passenger Survival Counts",
+       x = "Outcome", y = "Number of passengers") +
+  theme_minimal()
+```
+
+### Survival by sex
+
+```{r sex-summary}
+train %>%
+  group_by(Sex) %>%
+  summarise(passengers = n(),
+            survival_rate = mean(Survived),
+            survival_percent = 100 * survival_rate)
+```
+
+```{r sex-plot}
+train %>%
+  group_by(Sex) %>%
+  summarise(survival_rate = mean(Survived)) %>%
+  ggplot(aes(x = Sex, y = survival_rate)) +
+  geom_col() +
+  labs(title = "Survival Rate by Sex",
+       x = "Sex", y = "Survival rate") +
+  theme_minimal()
+```
+
+In this dataset, approximately 74.2% of female passengers survived, compared with about 18.9% of male passengers. This is a large difference in the data.
+
+### Survival by passenger class
+
+```{r class-summary}
+train %>%
+  group_by(Pclass) %>%
+  summarise(passengers = n(),
+            survival_rate = mean(Survived),
+            survival_percent = 100 * survival_rate)
+```
+
+```{r class-plot}
+train %>%
+  group_by(Pclass) %>%
+  summarise(survival_rate = mean(Survived)) %>%
+  ggplot(aes(x = factor(Pclass), y = survival_rate)) +
+  geom_col() +
+  labs(title = "Survival Rate by Passenger Class",
+       x = "Passenger class", y = "Survival rate") +
+  theme_minimal()
+```
+
+The survival rate was about 63.0% in first class, 47.3% in second class, and 24.2% in third class. The survival rates were higher in the first and second classes than in third class.
+
+### Age
+
+```{r age-summary}
+train %>%
+  summarise(mean_age = mean(Age, na.rm = TRUE),
+            median_age = median(Age, na.rm = TRUE),
+            missing_age = sum(is.na(Age)))
+```
+
+```{r age-plot}
+ggplot(train, aes(x = Age)) +
+  geom_histogram(bins = 30) +
+  labs(title = "Passenger Age Distribution",
+       x = "Age (years)", y = "Count") +
+  theme_minimal()
+```
+
+Age is missing for 177 passengers. The histogram shows the distribution of the ages that were recorded. Age values will be filled with the median for the model so that rows with missing ages can still be used.
+
+## Results: Logistic Regression
+
+A logistic regression model was chosen because the outcome has two categories: survived or did not survive. The model uses Age, Sex, Pclass, SibSp, Parch, Fare, and Embarked to estimate survival.
+
+The training data is split into a training portion and a validation portion. The validation data is held aside while the model is fitted so that performance can be checked on data the model did not train on.
+
+```{r model}
+# Keep only the selected columns and prepare the target
+model_data <- train %>%
+  select(Survived, Age, Sex, Pclass, SibSp, Parch, Fare, Embarked) %>%
+  mutate(
+    Survived = factor(Survived, levels = c(0, 1)),
+    Sex = factor(Sex),
+    Pclass = factor(Pclass),
+    Embarked = factor(Embarked)
+  )
+
+# Split into training and validation portions
+split <- createDataPartition(model_data$Survived, p = 0.80, list = FALSE)
+model_train <- model_data[split, ]
+model_valid <- model_data[-split, ]
+
+# Find the median age and most common embarkation value from training portion
+median_age <- median(model_train$Age, na.rm = TRUE)
+most_common_embarked <- names(sort(table(model_train$Embarked), decreasing = TRUE))[1]
+
+# Fill missing values using values from the model-training portion
+fill_missing <- function(data) {
+  data$Age[is.na(data$Age)] <- median_age
+  data$Embarked[is.na(data$Embarked)] <- most_common_embarked
+  data
+}
+
+model_train <- fill_missing(model_train)
+model_valid <- fill_missing(model_valid)
+
+# Fit logistic regression
+logit_model <- glm(
+  Survived ~ Age + Sex + Pclass + SibSp + Parch + Fare + Embarked,
+  data = model_train,
+  family = binomial
+)
+
+summary(logit_model)
+```
+
+```{r evaluation}
+# Predicted probabilities and classes
+valid_prob <- predict(logit_model, newdata = model_valid, type = "response")
+valid_pred <- ifelse(valid_prob >= 0.5, "1", "0")
+valid_pred <- factor(valid_pred, levels = c("0", "1"))
+valid_actual <- factor(model_valid$Survived, levels = c("0", "1"))
+
+confusion <- confusionMatrix(valid_pred, valid_actual, positive = "1")
+confusion
+```
+
+The confusion matrix and accuracy are printed above when the report is run. Accuracy is the percentage of validation passengers whose survival status was predicted correctly. The confusion matrix also shows correct and incorrect predictions for both survival outcomes.
+
+```{r roc}
+roc_result <- roc(as.numeric(as.character(valid_actual)),
+                  valid_prob, quiet = TRUE)
+plot(roc_result, main = "ROC Curve for Logistic Regression")
+auc(roc_result)
+```
+
+The ROC curve and AUC provide another way to assess how well the model separates the two outcome groups. The final interpretation should use the actual output from running this report.
+
+## Conclusions
+
+The exploratory analysis showed differences in survival rates by sex and passenger class in the training data. Female passengers had a higher survival rate than male passengers, and first-class passengers had a higher survival rate than third-class passengers. These are patterns in the dataset and do not by themselves explain why the outcomes occurred.
+
+The logistic regression model provides a way to test how well the selected variables predict survival on passengers not used to fit the model. The validation results, confusion matrix, and ROC/AUC output should be reviewed to judge model performance.
+
+Some limitations are that Age and Embarked have missing values, Cabin has many missing values and was not included, and the model only uses a small selection of passenger information. Future work could compare logistic regression with other classification models and explore additional variables.
+
+## References
+
+- Titanic training and testing CSV files supplied for this project.
+- R Core Team. R: A language and environment for statistical computing.
+- Posit. R Markdown documentation.
